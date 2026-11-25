@@ -44,6 +44,7 @@ enum MenuCmd : UINT {
     CMD_STRETCH,
     CMD_LOAF,
     CMD_JUDGE,
+    CMD_WATCH_MOUSE,
     CMD_SLEEP,
     CMD_ZOOMIES,
     CMD_FREE_ROAM,
@@ -65,6 +66,7 @@ enum class PetState {
     GROOM,
     STRETCH,
     JUDGE,
+    WATCH_MOUSE,
     PETTED,
     MEOW,
     CHASE_FISH,
@@ -457,6 +459,12 @@ struct App {
         say(msgs[randi(0, 2)], 2.8f);
     }
 
+    void startWatchMouse(bool lockManual = true) {
+        clearToy();
+        setState(PetState::WATCH_MOUSE, lockManual ? MANUAL_HOLD_SEC : randf(18.0f, 32.0f), lockManual);
+        say(L"盯——鼠标在动!", 2.2f);
+    }
+
     void startSleep() {
         clearToy();
         setState(PetState::SLEEP, MANUAL_HOLD_SEC, true);
@@ -676,6 +684,19 @@ struct App {
             if (state == PetState::MEOW && manualLocked && std::fmod(stateTimer, 2.8f) < dt && stateTimer > 1.0f) {
                 spawnParticle(ParticleKind::NOTE, facingRight ? 28.0f : -28.0f, -120.0f,
                               facingRight ? 18.0f : -18.0f, -35.0f, 1.2f, 16.0f, Color(255, 95, 170, 240));
+            }
+            if (stateTimer >= stateDuration) pickNextAutonomousState();
+            break;
+        }
+
+        case PetState::WATCH_MOUSE: {
+            posY = groundY;
+            POINT cp;
+            if (GetCursorPos(&cp)) {
+                float dx = (float)cp.x - posX;
+                if (std::abs(dx) > 12.0f) {
+                    facingRight = (dx > 0.0f);
+                }
             }
             if (stateTimer >= stateDuration) pickNextAutonomousState();
             break;
@@ -947,6 +968,8 @@ struct App {
         }
         case PetState::JUDGE:
             return SPR_JUDGE;
+        case PetState::WATCH_MOUSE:
+            return blinking ? SPR_SIT_BLINK : SPR_SIT_LOOKUP;
         case PetState::PETTED:
             return (((int)(animTimer * 2.8f)) % 2 == 0) ? SPR_PET_HAPPY : SPR_PET_PURR;
         case PetState::MEOW:
@@ -1259,6 +1282,7 @@ struct App {
         AppendMenuW(hMenu, MF_STRING, CMD_STRETCH, L"🥱 伸懒腰打哈欠");
         AppendMenuW(hMenu, MF_STRING, CMD_LOAF, L"🍞 揣手手");
         AppendMenuW(hMenu, MF_STRING, CMD_JUDGE, L"👀 眯眼暗中观察");
+        AppendMenuW(hMenu, MF_STRING | (state == PetState::WATCH_MOUSE && manualLocked ? MF_CHECKED : 0), CMD_WATCH_MOUSE, L"🖱️ 乖巧盯鼠标");
         AppendMenuW(hMenu, MF_STRING, CMD_SLEEP, L"💤 哄睡觉");
         AppendMenuW(hMenu, MF_STRING, CMD_ZOOMIES, L"⚡ 猫猫跑酷");
         AppendMenuW(hMenu, MF_STRING | (!manualLocked ? MF_CHECKED : 0), CMD_FREE_ROAM, L"🎲 恢复自由活动");
@@ -1293,6 +1317,7 @@ struct App {
         case CMD_STRETCH: startStretch(true); break;
         case CMD_LOAF: startLoaf(true); break;
         case CMD_JUDGE: startJudge(true); break;
+        case CMD_WATCH_MOUSE: startWatchMouse(true); break;
         case CMD_SLEEP: startSleep(); break;
         case CMD_ZOOMIES: startZoomies(true); break;
         case CMD_FREE_ROAM:
