@@ -29,6 +29,7 @@ static constexpr float DT = 1.0f / FPS;
 static constexpr int BASE_WIN_W = 248;
 static constexpr int BASE_WIN_H = 264;
 static constexpr int TOY_WIN_SIZE = 128;
+static constexpr float MANUAL_HOLD_SEC = 30.0f * 60.0f; // 30 minutes for right-click selected states
 
 // Menu command IDs
 enum MenuCmd : UINT {
@@ -45,6 +46,7 @@ enum MenuCmd : UINT {
     CMD_JUDGE,
     CMD_SLEEP,
     CMD_ZOOMIES,
+    CMD_FREE_ROAM,
     CMD_SIZE_SMALL,
     CMD_SIZE_MED,
     CMD_SIZE_LARGE,
@@ -182,13 +184,13 @@ struct App {
     // State machine
     PetState state = PetState::IDLE_SIT;
     float stateTimer = 0.0f;
-    float stateDuration = 5.0f;
+    float stateDuration = 22.0f;
     float animTimer = 0.0f;
     float blinkTimer = 2.5f;
     bool blinking = false;
     float walkTargetX = 0.0f;
     int zoomiesLegs = 0;
-    bool manualSleep = false;
+    bool manualLocked = false;
 
     // Speech bubble
     std::wstring bubbleText;
@@ -318,8 +320,8 @@ struct App {
         if (hwndToy) ShowWindow(hwndToy, SW_HIDE);
     }
 
-    void setState(PetState ns, float dur = 4.0f) {
-        if (ns != PetState::SLEEP) manualSleep = false;
+    void setState(PetState ns, float dur = 4.0f, bool lockManual = false) {
+        manualLocked = lockManual;
         state = ns;
         stateTimer = 0.0f;
         stateDuration = dur;
@@ -332,9 +334,9 @@ struct App {
     }
 
     // Interactions
-    void startPetting(bool withSpeech = true) {
+    void startPetting(bool withSpeech = true, bool lockManual = false) {
         if (toy == ToyType::LASER || toy == ToyType::WAND) clearToy();
-        setState(PetState::PETTED, 3.2f);
+        setState(PetState::PETTED, lockManual ? MANUAL_HOLD_SEC : 4.2f, lockManual);
         triggerSquash(1.08f, 0.92f);
         spawnHearts(4);
         playSound(SOUND_PURR, 0.7f);
@@ -344,8 +346,8 @@ struct App {
         }
     }
 
-    void startMeow() {
-        setState(PetState::MEOW, 1.5f);
+    void startMeow(bool lockManual = false) {
+        setState(PetState::MEOW, lockManual ? MANUAL_HOLD_SEC : 2.0f, lockManual);
         jumpVel = 160.0f;
         triggerSquash(0.92f, 1.10f);
         playSound(SOUND_MEOW, 0.4f);
@@ -355,7 +357,7 @@ struct App {
         say(msgs[randi(0, 3)], 2.0f);
     }
 
-    void startFeedFish() {
+    void startFeedFish(bool lockManual = true) {
         clearToy();
         RECT wa = getWorkArea();
         toy = ToyType::FISH;
@@ -367,14 +369,14 @@ struct App {
         toyRot = randf(-25.0f, 25.0f);
         toyTimer = 0.0f;
         ShowWindow(hwndToy, SW_SHOWNOACTIVATE);
-        setState(PetState::CHASE_FISH, 10.0f);
+        setState(PetState::CHASE_FISH, 10.0f, lockManual);
         playSound(SOUND_CHIRP, 0.3f);
         say(L"小鱼干!!", 2.0f);
     }
 
-    void startFeedTreat() {
+    void startFeedTreat(bool lockManual = true) {
         clearToy();
-        setState(PetState::EAT_TREAT, 4.5f);
+        setState(PetState::EAT_TREAT, lockManual ? MANUAL_HOLD_SEC : 5.0f, lockManual);
         playSound(SOUND_MUNCH, 0.35f);
         spawnHearts(3);
         say(L"炫猫条真香~!", 2.6f);
@@ -383,7 +385,7 @@ struct App {
     void toggleLaser() {
         if (toy == ToyType::LASER) {
             clearToy();
-            setState(PetState::IDLE_SIT, 3.0f);
+            setState(PetState::IDLE_SIT, randf(18.0f, 30.0f));
             say(L"红点去哪了?", 1.8f);
             return;
         }
@@ -395,12 +397,12 @@ struct App {
         toyY = (float)pt.y;
         toyTimer = 0.0f;
         ShowWindow(hwndToy, SW_SHOWNOACTIVATE);
-        setState(PetState::CHASE_LASER, 60.0f);
+        setState(PetState::CHASE_LASER, MANUAL_HOLD_SEC, true);
         playSound(SOUND_CHIRP, 0.3f);
         say(L"锁定红点! (右键/ESC关闭)", 2.8f);
     }
 
-    void startYarn() {
+    void startYarn(bool lockManual = true) {
         clearToy();
         RECT wa = getWorkArea();
         toy = ToyType::YARN;
@@ -413,63 +415,62 @@ struct App {
         toyTimer = 0.0f;
         yarnHits = 0;
         ShowWindow(hwndToy, SW_SHOWNOACTIVATE);
-        setState(PetState::CHASE_YARN, 14.0f);
+        setState(PetState::CHASE_YARN, lockManual ? MANUAL_HOLD_SEC : 14.0f, lockManual);
         playSound(SOUND_CHIRP, 0.3f);
         say(L"毛线球! 冲呀!", 2.0f);
     }
 
-    void startWand() {
+    void startWand(bool lockManual = true) {
         clearToy();
         toy = ToyType::WAND;
         toyX = posX + (facingRight ? 36.0f : -36.0f);
         toyY = posY - 165.0f * scale;
         toyTimer = 0.0f;
         ShowWindow(hwndToy, SW_SHOWNOACTIVATE);
-        setState(PetState::PLAY_WAND, 6.5f);
+        setState(PetState::PLAY_WAND, lockManual ? MANUAL_HOLD_SEC : 7.0f, lockManual);
         playSound(SOUND_CHIRP, 0.3f);
         say(L"抓羽毛!!", 2.0f);
     }
 
-    void startGroom() {
+    void startGroom(bool lockManual = true) {
         clearToy();
-        setState(PetState::GROOM, 5.2f);
+        setState(PetState::GROOM, lockManual ? MANUAL_HOLD_SEC : 14.0f, lockManual);
         say(L"洗洗脸~", 2.0f);
     }
 
-    void startStretch() {
+    void startStretch(bool lockManual = true) {
         clearToy();
-        setState(PetState::STRETCH, 4.2f);
+        setState(PetState::STRETCH, lockManual ? MANUAL_HOLD_SEC : 9.0f, lockManual);
         say(L"伸个大懒腰~", 2.2f);
     }
 
-    void startLoaf() {
+    void startLoaf(bool lockManual = true) {
         clearToy();
-        setState(PetState::LOAF, 8.0f);
+        setState(PetState::LOAF, lockManual ? MANUAL_HOLD_SEC : 30.0f, lockManual);
         say(L"揣手手~", 2.0f);
     }
 
-    void startJudge() {
+    void startJudge(bool lockManual = true) {
         clearToy();
-        setState(PetState::JUDGE, 5.5f);
+        setState(PetState::JUDGE, lockManual ? MANUAL_HOLD_SEC : 22.0f, lockManual);
         static const wchar_t* msgs[] = { L"暗中观察...", L"两脚兽在摸鱼?", L"就这...?" };
         say(msgs[randi(0, 2)], 2.8f);
     }
 
     void startSleep() {
         clearToy();
-        setState(PetState::SLEEP, 30.0f * 60.0f); // Manual sleep lasts 30 minutes unless dragged
-        manualSleep = true;
+        setState(PetState::SLEEP, MANUAL_HOLD_SEC, true);
         say(L"晚安喵~ (拖动可叫醒)", 2.4f);
     }
 
-    void startZoomies() {
+    void startZoomies(bool lockManual = false) {
         clearToy();
         RECT wa = getWorkArea();
         zoomiesLegs = randi(2, 3);
         walkTargetX = (posX > (wa.left + wa.right) * 0.5f)
             ? randf((float)wa.left + 90.0f, (float)wa.left + 320.0f)
             : randf((float)wa.right - 320.0f, (float)wa.right - 90.0f);
-        setState(PetState::ZOOMIES, 8.0f);
+        setState(PetState::ZOOMIES, lockManual ? MANUAL_HOLD_SEC : 8.0f, lockManual);
         playSound(SOUND_CHIRP, 0.3f);
         spawnSparkles(4);
         say(L"猫猫跑酷起飞!!", 2.0f);
@@ -478,7 +479,7 @@ struct App {
     void pickNextAutonomousState() {
         RECT wa = getWorkArea();
         int roll = randi(0, 99);
-        if (roll < 26) {
+        if (roll < 22) {
             // Walk somewhere nearby on the taskbar
             float target = posX + randf(-380.0f, 380.0f);
             target = std::clamp(target, (float)wa.left + 90.0f, (float)wa.right - 90.0f);
@@ -487,23 +488,22 @@ struct App {
                 target = std::clamp(target, (float)wa.left + 90.0f, (float)wa.right - 90.0f);
             }
             walkTargetX = target;
-            setState(PetState::WALK, 8.0f);
-        } else if (roll < 44) {
-            setState(PetState::IDLE_SIT, randf(3.5f, 6.5f));
-        } else if (roll < 56) {
-            setState(PetState::LOAF, randf(6.0f, 10.0f));
-        } else if (roll < 68) {
-            setState(PetState::GROOM, 4.8f);
-        } else if (roll < 78) {
-            setState(PetState::STRETCH, 4.0f);
-        } else if (roll < 88) {
-            manualSleep = false;
-            setState(PetState::SLEEP, randf(8.0f, 14.0f));
-        } else if (roll < 95) {
-            setState(PetState::JUDGE, randf(4.0f, 6.0f));
+            setState(PetState::WALK, 10.0f);
+        } else if (roll < 46) {
+            setState(PetState::IDLE_SIT, randf(20.0f, 38.0f));
+        } else if (roll < 62) {
+            setState(PetState::LOAF, randf(28.0f, 48.0f));
+        } else if (roll < 72) {
+            setState(PetState::GROOM, randf(12.0f, 20.0f));
+        } else if (roll < 80) {
+            setState(PetState::STRETCH, randf(8.0f, 12.0f));
+        } else if (roll < 90) {
+            setState(PetState::SLEEP, randf(22.0f, 36.0f));
+        } else if (roll < 96) {
+            setState(PetState::JUDGE, randf(18.0f, 30.0f));
             if (randi(0, 1) == 0) say(L"暗中观察...", 2.2f);
         } else {
-            startZoomies();
+            startZoomies(false);
         }
     }
 
@@ -629,7 +629,7 @@ struct App {
             posY = groundY;
             float dx = walkTargetX - posX;
             if (std::abs(dx) < 8.0f || stateTimer >= stateDuration) {
-                setState(PetState::IDLE_SIT, randf(2.5f, 5.0f));
+                setState(PetState::IDLE_SIT, randf(18.0f, 34.0f));
             } else {
                 facingRight = (dx > 0.0f);
                 float speed = 95.0f * scale;
@@ -643,10 +643,10 @@ struct App {
             posY = groundY;
             float dx = walkTargetX - posX;
             if (std::abs(dx) < 24.0f) {
-                --zoomiesLegs;
-                if (zoomiesLegs <= 0) {
+                if (!manualLocked) --zoomiesLegs;
+                if (!manualLocked && zoomiesLegs <= 0) {
                     triggerSquash(1.14f, 0.86f);
-                    setState(PetState::IDLE_SIT, 3.5f);
+                    setState(PetState::IDLE_SIT, randf(20.0f, 34.0f));
                     say(L"呼呼~跑累了", 1.8f);
                 } else {
                     walkTargetX = (posX > (wa.left + wa.right) * 0.5f)
@@ -665,7 +665,7 @@ struct App {
                     spawnSparkles(1);
                 }
             }
-            if (stateTimer >= stateDuration) setState(PetState::IDLE_SIT, 3.0f);
+            if (stateTimer >= stateDuration) setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
             break;
         }
 
@@ -673,6 +673,10 @@ struct App {
         case PetState::JUDGE:
         case PetState::MEOW: {
             posY = groundY;
+            if (state == PetState::MEOW && manualLocked && std::fmod(stateTimer, 2.8f) < dt && stateTimer > 1.0f) {
+                spawnParticle(ParticleKind::NOTE, facingRight ? 28.0f : -28.0f, -120.0f,
+                              facingRight ? 18.0f : -18.0f, -35.0f, 1.2f, 16.0f, Color(255, 95, 170, 240));
+            }
             if (stateTimer >= stateDuration) pickNextAutonomousState();
             break;
         }
@@ -698,7 +702,7 @@ struct App {
                 spawnZzz();
             }
             if (stateTimer >= stateDuration) {
-                setState(PetState::STRETCH, 3.8f);
+                setState(PetState::STRETCH, 9.0f);
                 say(L"睡醒啦~", 1.8f);
             }
             break;
@@ -706,11 +710,11 @@ struct App {
 
         case PetState::PETTED: {
             posY = groundY;
-            if (std::fmod(stateTimer, 0.75f) < dt) {
+            if (std::fmod(stateTimer, 1.15f) < dt) {
                 spawnHearts(1);
             }
             if (stateTimer >= stateDuration) {
-                setState(PetState::IDLE_SIT, randf(3.0f, 5.5f));
+                setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
             }
             break;
         }
@@ -734,13 +738,14 @@ struct App {
                 posX += (facingRight ? 1.0f : -1.0f) * 230.0f * scale * dt;
                 posX = std::clamp(posX, minX, maxX);
             } else if (toyY >= groundY - 34.0f) {
-                setState(PetState::EAT_FISH, 4.2f);
+                bool keepLock = manualLocked;
+                setState(PetState::EAT_FISH, keepLock ? MANUAL_HOLD_SEC : 5.0f, keepLock);
                 playSound(SOUND_MUNCH, 0.35f);
                 say(L"咔嚓咔嚓~真香!", 2.4f);
             }
             if (stateTimer >= stateDuration) {
                 clearToy();
-                setState(PetState::IDLE_SIT, 3.0f);
+                setState(PetState::IDLE_SIT, randf(18.0f, 30.0f));
             }
             break;
         }
@@ -751,15 +756,15 @@ struct App {
                 // Cat picked up the fish into its paws (eat_fish sprite shows it!)
                 clearToy();
             }
-            if (std::fmod(stateTimer, 0.55f) < dt) {
+            if (std::fmod(stateTimer, 0.75f) < dt) {
                 spawnCrumbs(2);
-                if (stateTimer < 3.0f) playSound(SOUND_MUNCH, 0.45f);
+                if (stateTimer < 3.2f) playSound(SOUND_MUNCH, 0.45f);
             }
-            if (std::fmod(stateTimer, 1.2f) < dt) spawnHearts(1);
+            if (std::fmod(stateTimer, 1.5f) < dt) spawnHearts(1);
             if (stateTimer >= stateDuration) {
                 clearToy();
                 spawnHearts(3);
-                setState(PetState::GROOM, 3.2f);
+                setState(PetState::GROOM, 12.0f);
                 say(L"吃饱舔舔嘴~", 2.0f);
             }
             break;
@@ -767,12 +772,12 @@ struct App {
 
         case PetState::EAT_TREAT: {
             posY = groundY;
-            if (std::fmod(stateTimer, 0.65f) < dt) {
+            if (std::fmod(stateTimer, 1.0f) < dt) {
                 spawnHearts(1);
                 if (stateTimer < 3.4f) playSound(SOUND_MUNCH, 0.55f);
             }
             if (stateTimer >= stateDuration) {
-                setState(PetState::GROOM, 3.0f);
+                setState(PetState::GROOM, 12.0f);
                 say(L"还想再吃一根~", 2.2f);
             }
             break;
@@ -795,7 +800,11 @@ struct App {
             } else if (jumpOffset == 0.0f && randi(0, 26) == 0) {
                 jumpVel = 240.0f;
                 spawnSparkles(2);
-                playSound(SOUND_CHIRP, 0.6f);
+                playSound(SOUND_CHIRP, 0.8f);
+            }
+            if (stateTimer >= stateDuration) {
+                clearToy();
+                setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
             }
             break;
         }
@@ -835,17 +844,17 @@ struct App {
                 toyVy = -randf(240.0f, 360.0f);
                 jumpVel = 175.0f;
                 spawnSparkles(3);
-                playSound(SOUND_CHIRP, 0.45f);
+                if (stateTimer < 8.0f) playSound(SOUND_CHIRP, 0.7f);
                 ++yarnHits;
-                if (yarnHits >= 5) {
+                if (!manualLocked && yarnHits >= 5) {
                     clearToy();
-                    setState(PetState::IDLE_SIT, 3.5f);
+                    setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
                     say(L"毛线球被我打飞啦!", 2.2f);
                 }
             }
             if (stateTimer >= stateDuration) {
                 clearToy();
-                setState(PetState::IDLE_SIT, 3.0f);
+                setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
             }
             break;
         }
@@ -859,12 +868,12 @@ struct App {
             if (jumpOffset == 0.0f && std::fmod(toyTimer, 1.35f) < dt) {
                 jumpVel = 195.0f;
                 spawnSparkles(2);
-                playSound(SOUND_CHIRP, 0.55f);
+                if (stateTimer < 6.0f) playSound(SOUND_CHIRP, 0.8f);
             }
             if (stateTimer >= stateDuration) {
                 clearToy();
                 spawnHearts(2);
-                setState(PetState::IDLE_SIT, 3.5f);
+                setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
                 say(L"抓到了抓到了!", 2.0f);
             }
             break;
@@ -892,7 +901,7 @@ struct App {
                 velX = 0.0f;
                 velY = 0.0f;
                 triggerSquash(1.18f, 0.82f);
-                setState(PetState::IDLE_SIT, 3.0f);
+                setState(PetState::IDLE_SIT, randf(18.0f, 32.0f));
                 say(L"稳稳落地!", 1.6f);
             }
             break;
@@ -928,11 +937,14 @@ struct App {
         case PetState::SLEEP:
             return (((int)(animTimer * 1.1f)) % 2 == 0) ? SPR_SLEEP_1 : SPR_SLEEP_2;
         case PetState::GROOM: {
-            if (stateTimer > stateDuration - 1.1f) return SPR_GROOM_PROUD;
-            return (((int)(animTimer * 2.4f)) % 2 == 0) ? SPR_GROOM_PAW : SPR_GROOM_FACE;
+            float cyc = std::fmod(animTimer, 4.8f);
+            if (cyc > 3.6f) return SPR_GROOM_PROUD;
+            return (((int)(animTimer * 2.2f)) % 2 == 0) ? SPR_GROOM_PAW : SPR_GROOM_FACE;
         }
-        case PetState::STRETCH:
-            return (stateTimer < stateDuration * 0.55f) ? SPR_STRETCH : SPR_YAWN;
+        case PetState::STRETCH: {
+            float cyc = std::fmod(animTimer, 5.2f);
+            return (cyc < 2.8f) ? SPR_STRETCH : SPR_YAWN;
+        }
         case PetState::JUDGE:
             return SPR_JUDGE;
         case PetState::PETTED:
@@ -1249,6 +1261,7 @@ struct App {
         AppendMenuW(hMenu, MF_STRING, CMD_JUDGE, L"👀 眯眼暗中观察");
         AppendMenuW(hMenu, MF_STRING, CMD_SLEEP, L"💤 哄睡觉");
         AppendMenuW(hMenu, MF_STRING, CMD_ZOOMIES, L"⚡ 猫猫跑酷");
+        AppendMenuW(hMenu, MF_STRING | (!manualLocked ? MF_CHECKED : 0), CMD_FREE_ROAM, L"🎲 恢复自由活动");
         AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSize, L"📏 体型大小");
         AppendMenuW(hMenu, MF_STRING | (alwaysOnTop ? MF_CHECKED : 0), CMD_TOPMOST, L"📌 窗口置顶");
@@ -1269,19 +1282,24 @@ struct App {
 
     void handleCommand(UINT cmd) {
         switch (cmd) {
-        case CMD_FEED_FISH: startFeedFish(); break;
-        case CMD_FEED_TREAT: startFeedTreat(); break;
-        case CMD_PET: startPetting(true); break;
-        case CMD_MEOW: startMeow(); break;
+        case CMD_FEED_FISH: startFeedFish(true); break;
+        case CMD_FEED_TREAT: startFeedTreat(true); break;
+        case CMD_PET: startPetting(true, true); break;
+        case CMD_MEOW: startMeow(true); break;
         case CMD_LASER: toggleLaser(); break;
-        case CMD_YARN: startYarn(); break;
-        case CMD_WAND: startWand(); break;
-        case CMD_GROOM: startGroom(); break;
-        case CMD_STRETCH: startStretch(); break;
-        case CMD_LOAF: startLoaf(); break;
-        case CMD_JUDGE: startJudge(); break;
+        case CMD_YARN: startYarn(true); break;
+        case CMD_WAND: startWand(true); break;
+        case CMD_GROOM: startGroom(true); break;
+        case CMD_STRETCH: startStretch(true); break;
+        case CMD_LOAF: startLoaf(true); break;
+        case CMD_JUDGE: startJudge(true); break;
         case CMD_SLEEP: startSleep(); break;
-        case CMD_ZOOMIES: startZoomies(); break;
+        case CMD_ZOOMIES: startZoomies(true); break;
+        case CMD_FREE_ROAM:
+            clearToy();
+            setState(PetState::IDLE_SIT, randf(18.0f, 32.0f), false);
+            say(L"自由活动模式~", 1.8f);
+            break;
         case CMD_SIZE_SMALL: scale = 0.75f; break;
         case CMD_SIZE_MED: scale = 1.0f; break;
         case CMD_SIZE_LARGE: scale = 1.30f; break;
@@ -1298,7 +1316,7 @@ struct App {
             clearToy();
             posX = (float)wa.right - 160.0f;
             posY = (float)wa.bottom;
-            setState(PetState::IDLE_SIT, 4.0f);
+            setState(PetState::IDLE_SIT, randf(18.0f, 32.0f), false);
             say(L"我回来啦喵~", 1.8f);
             break;
         }
@@ -1369,6 +1387,7 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     g_app.petRubAccum += dx;
                     g_app.petRubDecay = 0.65f;
                     if (g_app.petRubAccum > 140.0f &&
+                        !g_app.manualLocked &&
                         g_app.state != PetState::PETTED &&
                         g_app.state != PetState::SLEEP &&
                         g_app.state != PetState::CHASE_LASER &&
@@ -1378,7 +1397,7 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                         g_app.state != PetState::CHASE_YARN &&
                         g_app.state != PetState::PLAY_WAND) {
                         g_app.petRubAccum = 0.0f;
-                        g_app.startPetting(true);
+                        g_app.startPetting(true, false);
                     }
                 }
             }
@@ -1399,18 +1418,16 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     g_app.setState(PetState::FALLING, 10.0f);
                 } else {
                     g_app.posY = (float)wa.bottom;
-                    g_app.setState(PetState::IDLE_SIT, 3.0f);
+                    g_app.setState(PetState::IDLE_SIT, g_app.randf(18.0f, 32.0f));
                 }
-            } else {
-                // Single click -> pet Sixpie (manual sleep only wakes on drag / 30 min / menu)
+            } else if (!g_app.manualLocked) {
+                // Single click -> pet Sixpie (when not locked by right-click menu)
                 if (g_app.state == PetState::SLEEP) {
-                    if (!g_app.manualSleep) {
-                        g_app.setState(PetState::STRETCH, 3.5f);
-                        g_app.playSound(SOUND_CHIRP, 0.3f);
-                        g_app.say(L"唔...吵醒我啦", 1.8f);
-                    }
+                    g_app.setState(PetState::STRETCH, 9.0f);
+                    g_app.playSound(SOUND_CHIRP, 0.3f);
+                    g_app.say(L"唔...吵醒我啦", 1.8f);
                 } else if (g_app.state != PetState::CHASE_LASER) {
-                    g_app.startPetting(true);
+                    g_app.startPetting(true, false);
                 }
             }
         }
@@ -1418,8 +1435,8 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     }
 
     case WM_LBUTTONDBLCLK:
-        if (!(g_app.state == PetState::SLEEP && g_app.manualSleep)) {
-            g_app.startMeow();
+        if (!g_app.manualLocked) {
+            g_app.startMeow(false);
         }
         return 0;
 
