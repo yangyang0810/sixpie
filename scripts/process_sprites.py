@@ -86,7 +86,16 @@ FRAME_HEIGHT_RATIO = {
     "scruff_1": 0.84,
     "scruff_2": 0.84,
     "swat": 0.84,
+    "type_idle": 0.82,
+    "type_left": 0.82,
+    "type_right": 0.82,
+    "type_both": 0.82,
 }
+
+TYPING_SHEET = (
+    r"C:\Users\HP\.gemini\antigravity\brain\6f69a7a4-7b41-4b66-9b12-236c96999c07\sixpie_keyboard_2x2_fixed_1795587328814.jpg",
+    ["type_idle", "type_left", "type_right", "type_both"],
+)
 
 
 def chroma_key_green(img_rgb: Image.Image) -> Image.Image:
@@ -310,8 +319,51 @@ def main():
 
             frames.append((name, png_bytes, norm))
 
-    # Build visual preview contact sheet (9 cols x 3 rows) on checkerboard
-    cols, rows = 9, 3
+    # Process 2x2 typing sheet with a shared union bbox so the keyboard stays pixel-locked!
+    tpath, tnames = TYPING_SHEET
+    timg = Image.open(tpath).convert("RGB")
+    tw, th = timg.size
+    qw, qh = tw // 2, th // 2
+    tquads = []
+    ux0, uy0, ux1, uy1 = qw, qh, 0, 0
+    for idx in range(4):
+        r, c = idx // 2, idx % 2
+        cell = timg.crop((c * qw, r * qh, (c + 1) * qw, (r + 1) * qh))
+        keyed = chroma_key_green(cell)
+        bb = keyed.getbbox()
+        if bb:
+            ux0 = min(ux0, bb[0])
+            uy0 = min(uy0, bb[1])
+            ux1 = max(ux1, bb[2])
+            uy1 = max(uy1, bb[3])
+        tquads.append(keyed)
+
+    ucw, uch = ux1 - ux0, uy1 - uy0
+    target_h = int((OUT_SIZE - PAD_BOTTOM - 8) * 0.82)
+    max_w = OUT_SIZE - 2 * PAD_SIDE
+    tscale = min(target_h / uch, max_w / ucw)
+    tnw = max(1, int(round(ucw * tscale)))
+    tnh = max(1, int(round(uch * tscale)))
+    tox = (OUT_SIZE - tnw) // 2
+    toy = OUT_SIZE - PAD_BOTTOM - tnh
+
+    for name, keyed in zip(tnames, tquads):
+        cropped = keyed.crop((ux0, uy0, ux1, uy1))
+        resized = cropped.resize((tnw, tnh), Image.Resampling.LANCZOS)
+        norm = Image.new("RGBA", (OUT_SIZE, OUT_SIZE), (0, 0, 0, 0))
+        norm.paste(resized, (tox, toy), resized)
+
+        png_path = os.path.join(out_dir, f"{len(frames):02d}_{name}.png")
+        buf = io.BytesIO()
+        norm.save(buf, format="PNG", optimize=True)
+        png_bytes = buf.getvalue()
+        with open(png_path, "wb") as f:
+            f.write(png_bytes)
+        frames.append((name, png_bytes, norm))
+
+    # Build visual preview contact sheet (9 cols x 4 rows) on checkerboard
+    cols = 9
+    rows = (len(frames) + cols - 1) // cols
     pw, ph = cols * OUT_SIZE, rows * OUT_SIZE
     preview = make_checkerboard(pw, ph)
     for idx, (name, _, im) in enumerate(frames):

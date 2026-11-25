@@ -45,6 +45,7 @@ enum MenuCmd : UINT {
     CMD_LOAF,
     CMD_JUDGE,
     CMD_WATCH_MOUSE,
+    CMD_TYPING,
     CMD_SLEEP,
     CMD_ZOOMIES,
     CMD_FREE_ROAM,
@@ -67,6 +68,7 @@ enum class PetState {
     STRETCH,
     JUDGE,
     WATCH_MOUSE,
+    TYPING,
     PETTED,
     MEOW,
     CHASE_FISH,
@@ -193,6 +195,12 @@ struct App {
     float walkTargetX = 0.0f;
     int zoomiesLegs = 0;
     bool manualLocked = false;
+
+    // Typing-sensing state (Bongo Cat style)
+    int typePose = 0; // 0=idle, 1=left paw, 2=right paw, 3=both paws
+    float typeHoldTimer = 0.0f;
+    bool prevKeyDown[256] = {};
+    int typeStrokeCount = 0;
 
     // Speech bubble
     std::wstring bubbleText;
@@ -465,6 +473,23 @@ struct App {
         say(L"盯——鼠标在动!", 2.2f);
     }
 
+    void flushKeyboardState() {
+        for (int vk = 0; vk < 256; ++vk) {
+            SHORT st = GetAsyncKeyState(vk);
+            prevKeyDown[vk] = ((st & 0x8000) != 0);
+        }
+    }
+
+    void startTyping(bool lockManual = true) {
+        clearToy();
+        typePose = 0;
+        typeHoldTimer = 0.0f;
+        typeStrokeCount = 0;
+        flushKeyboardState();
+        setState(PetState::TYPING, lockManual ? MANUAL_HOLD_SEC : 24.0f, lockManual);
+        say(L"键盘就位! 你打字我跟着敲~", 2.6f);
+    }
+
     void startSleep() {
         clearToy();
         setState(PetState::SLEEP, MANUAL_HOLD_SEC, true);
@@ -696,6 +721,70 @@ struct App {
                 float dx = (float)cp.x - posX;
                 if (std::abs(dx) > 12.0f) {
                     facingRight = (dx > 0.0f);
+                }
+            }
+            if (stateTimer >= stateDuration) pickNextAutonomousState();
+            break;
+        }
+
+        case PetState::TYPING: {
+            posY = groundY;
+            if (typeHoldTimer > 0.0f) {
+                typeHoldTimer -= dt;
+                if (typeHoldTimer <= 0.0f) typePose = 0;
+            }
+
+            static const int LEFT_KEYS[] = {
+                'Q','W','E','R','T','A','S','D','F','G','Z','X','C','V','B',
+                '1','2','3','4','5', VK_TAB, VK_OEM_3
+            };
+            static const int RIGHT_KEYS[] = {
+                'Y','U','I','O','P','H','J','K','L','N','M',
+                '6','7','8','9','0', VK_BACK,
+                VK_OEM_MINUS, VK_OEM_PLUS, VK_OEM_4, VK_OEM_6,
+                VK_OEM_1, VK_OEM_7, VK_OEM_COMMA, VK_OEM_PERIOD, VK_OEM_2
+            };
+            static const int BOTH_KEYS[] = { VK_SPACE, VK_RETURN };
+
+            auto checkGroup = [&](const int* keys, int count) -> bool {
+                bool hit = false;
+                for (int i = 0; i < count; ++i) {
+                    int vk = keys[i];
+                    SHORT st = GetAsyncKeyState(vk);
+                    bool down = (st & 0x8000) != 0;
+                    if ((st & 0x0001) != 0 || (down && !prevKeyDown[vk])) {
+                        hit = true;
+                    }
+                    prevKeyDown[vk] = down;
+                }
+                return hit;
+            };
+
+            bool hitBoth = checkGroup(BOTH_KEYS, (int)(sizeof(BOTH_KEYS) / sizeof(int)));
+            bool hitLeft = checkGroup(LEFT_KEYS, (int)(sizeof(LEFT_KEYS) / sizeof(int)));
+            bool hitRight = checkGroup(RIGHT_KEYS, (int)(sizeof(RIGHT_KEYS) / sizeof(int)));
+
+            int newPose = 0;
+            if (hitBoth || (hitLeft && hitRight)) newPose = 3;
+            else if (hitLeft) newPose = 1;
+            else if (hitRight) newPose = 2;
+
+            if (newPose != 0) {
+                if (newPose != 3 && newPose == typePose && typeHoldTimer > 0.02f) {
+                    newPose = (newPose == 1) ? 2 : 1;
+                }
+                typePose = newPose;
+                typeHoldTimer = 0.14f;
+                ++typeStrokeCount;
+                if (newPose == 3) {
+                    triggerSquash(1.06f, 0.94f);
+                    spawnSparkles(1);
+                } else {
+                    triggerSquash(1.03f, 0.97f);
+                    if (typeStrokeCount % 16 == 0) {
+                        spawnParticle(ParticleKind::NOTE, randf(-22.0f, 22.0f), -122.0f,
+                                      randf(-16.0f, 16.0f), -34.0f, 1.0f, 14.0f, Color(255, 95, 170, 240));
+                    }
                 }
             }
             if (stateTimer >= stateDuration) pickNextAutonomousState();
@@ -970,6 +1059,11 @@ struct App {
             return SPR_JUDGE;
         case PetState::WATCH_MOUSE:
             return blinking ? SPR_SIT_BLINK : SPR_SIT_LOOKUP;
+        case PetState::TYPING:
+            if (typePose == 1) return SPR_TYPE_LEFT;
+            if (typePose == 2) return SPR_TYPE_RIGHT;
+            if (typePose == 3) return SPR_TYPE_BOTH;
+            return SPR_TYPE_IDLE;
         case PetState::PETTED:
             return (((int)(animTimer * 2.8f)) % 2 == 0) ? SPR_PET_HAPPY : SPR_PET_PURR;
         case PetState::MEOW:
@@ -1071,9 +1165,12 @@ struct App {
 
         float purrShakeX = (state == PetState::PETTED) ? std::sin(globalTime * 42.0f) * 1.4f * scale : 0.0f;
 
-        // Sprites are authored facing right (except front-facing poses which still look great either way)
+        // Sprites are authored facing right (except front-facing / keyboard poses)
         bool flip = !facingRight;
-        if (sid == SPR_JUDGE || sid == SPR_SCRUFF_1 || sid == SPR_SCRUFF_2) flip = false;
+        if (sid == SPR_JUDGE || sid == SPR_SCRUFF_1 || sid == SPR_SCRUFF_2 ||
+            sid == SPR_TYPE_IDLE || sid == SPR_TYPE_LEFT || sid == SPR_TYPE_RIGHT || sid == SPR_TYPE_BOTH) {
+            flip = false;
+        }
 
         float drawSize = SPRITE_SIZE * scale;
         GraphicsState gs = g.Save();
@@ -1263,35 +1360,50 @@ struct App {
 
     void showContextMenu(HWND owner) {
         HMENU hMenu = CreatePopupMenu();
+        HMENU hInteract = CreatePopupMenu();
+        HMENU hToys = CreatePopupMenu();
+        HMENU hPoses = CreatePopupMenu();
+        HMENU hSettings = CreatePopupMenu();
         HMENU hSize = CreatePopupMenu();
 
+        // 1. 喂食与互动
+        AppendMenuW(hInteract, MF_STRING | (manualLocked && (state == PetState::CHASE_FISH || state == PetState::EAT_FISH) ? MF_CHECKED : 0), CMD_FEED_FISH, L"🐟 喂小鱼干");
+        AppendMenuW(hInteract, MF_STRING | (manualLocked && state == PetState::EAT_TREAT ? MF_CHECKED : 0), CMD_FEED_TREAT, L"🥫 喂猫条");
+        AppendMenuW(hInteract, MF_STRING | (manualLocked && state == PetState::PETTED ? MF_CHECKED : 0), CMD_PET, L"🤚 摸头 / 挠下巴");
+        AppendMenuW(hInteract, MF_STRING | (manualLocked && state == PetState::MEOW ? MF_CHECKED : 0), CMD_MEOW, L"🗣️ 喵喵叫");
+
+        // 2. 玩具玩耍
+        AppendMenuW(hToys, MF_STRING | (toy == ToyType::LASER ? MF_CHECKED : 0), CMD_LASER, L"🔴 逗猫激光笔");
+        AppendMenuW(hToys, MF_STRING | (manualLocked && state == PetState::CHASE_YARN ? MF_CHECKED : 0), CMD_YARN, L"🧶 丢毛线球");
+        AppendMenuW(hToys, MF_STRING | (manualLocked && state == PetState::PLAY_WAND ? MF_CHECKED : 0), CMD_WAND, L"🪶 逗猫棒");
+
+        // 3. 姿态与状态
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::TYPING ? MF_CHECKED : 0), CMD_TYPING, L"⌨️ 陪你打字");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::WATCH_MOUSE ? MF_CHECKED : 0), CMD_WATCH_MOUSE, L"🖱️ 乖巧盯鼠标");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::LOAF ? MF_CHECKED : 0), CMD_LOAF, L"🍞 揣手手");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::JUDGE ? MF_CHECKED : 0), CMD_JUDGE, L"👀 眯眼暗中观察");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::SLEEP ? MF_CHECKED : 0), CMD_SLEEP, L"💤 哄睡觉");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::GROOM ? MF_CHECKED : 0), CMD_GROOM, L"🐾 舔毛洗脸");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::STRETCH ? MF_CHECKED : 0), CMD_STRETCH, L"🥱 伸懒腰打哈欠");
+        AppendMenuW(hPoses, MF_STRING | (manualLocked && state == PetState::ZOOMIES ? MF_CHECKED : 0), CMD_ZOOMIES, L"⚡ 猫猫跑酷");
+
+        // 4. 设置
         AppendMenuW(hSize, MF_STRING | (scale < 0.85f ? MF_CHECKED : 0), CMD_SIZE_SMALL, L"小号 (75%)");
         AppendMenuW(hSize, MF_STRING | (scale >= 0.85f && scale <= 1.15f ? MF_CHECKED : 0), CMD_SIZE_MED, L"标准 (100%)");
         AppendMenuW(hSize, MF_STRING | (scale > 1.15f ? MF_CHECKED : 0), CMD_SIZE_LARGE, L"大号 (130%)");
 
-        AppendMenuW(hMenu, MF_STRING, CMD_FEED_FISH, L"🐟 喂小鱼干");
-        AppendMenuW(hMenu, MF_STRING, CMD_FEED_TREAT, L"🥫 喂猫条");
-        AppendMenuW(hMenu, MF_STRING, CMD_PET, L"🤚 摸头 / 挠下巴");
-        AppendMenuW(hMenu, MF_STRING, CMD_MEOW, L"🗣️ 喵喵叫");
-        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(hMenu, MF_STRING | (toy == ToyType::LASER ? MF_CHECKED : 0), CMD_LASER, L"🔴 逗猫激光笔");
-        AppendMenuW(hMenu, MF_STRING, CMD_YARN, L"🧶 丢毛线球");
-        AppendMenuW(hMenu, MF_STRING, CMD_WAND, L"🪶 逗猫棒");
-        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(hMenu, MF_STRING, CMD_GROOM, L"🐾 舔毛洗脸");
-        AppendMenuW(hMenu, MF_STRING, CMD_STRETCH, L"🥱 伸懒腰打哈欠");
-        AppendMenuW(hMenu, MF_STRING, CMD_LOAF, L"🍞 揣手手");
-        AppendMenuW(hMenu, MF_STRING, CMD_JUDGE, L"👀 眯眼暗中观察");
-        AppendMenuW(hMenu, MF_STRING | (state == PetState::WATCH_MOUSE && manualLocked ? MF_CHECKED : 0), CMD_WATCH_MOUSE, L"🖱️ 乖巧盯鼠标");
-        AppendMenuW(hMenu, MF_STRING, CMD_SLEEP, L"💤 哄睡觉");
-        AppendMenuW(hMenu, MF_STRING, CMD_ZOOMIES, L"⚡ 猫猫跑酷");
+        AppendMenuW(hSettings, MF_POPUP, (UINT_PTR)hSize, L"📏 体型大小");
+        AppendMenuW(hSettings, MF_STRING | (alwaysOnTop ? MF_CHECKED : 0), CMD_TOPMOST, L"📌 窗口置顶");
+        AppendMenuW(hSettings, MF_STRING | (soundEnabled ? MF_CHECKED : 0), CMD_SOUND, L"🔊 音效开关");
+        AppendMenuW(hSettings, MF_STRING, CMD_RESET_POS, L"🏠 回到右下角");
+
+        // 精简的一级目录
+        AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hInteract, L"🍖 喂食与互动");
+        AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hToys, L"🎾 玩具玩耍");
+        AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hPoses, L"🐱 姿态与状态");
         AppendMenuW(hMenu, MF_STRING | (!manualLocked ? MF_CHECKED : 0), CMD_FREE_ROAM, L"🎲 恢复自由活动");
         AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSize, L"📏 体型大小");
-        AppendMenuW(hMenu, MF_STRING | (alwaysOnTop ? MF_CHECKED : 0), CMD_TOPMOST, L"📌 窗口置顶");
-        AppendMenuW(hMenu, MF_STRING | (soundEnabled ? MF_CHECKED : 0), CMD_SOUND, L"🔊 音效开关");
-        AppendMenuW(hMenu, MF_STRING, CMD_RESET_POS, L"🏠 回到右下角");
-        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSettings, L"⚙️ 设置");
         AppendMenuW(hMenu, MF_STRING, CMD_EXIT, L"❌ 退出 Sixpie");
 
         POINT pt;
@@ -1318,6 +1430,7 @@ struct App {
         case CMD_LOAF: startLoaf(true); break;
         case CMD_JUDGE: startJudge(true); break;
         case CMD_WATCH_MOUSE: startWatchMouse(true); break;
+        case CMD_TYPING: startTyping(true); break;
         case CMD_SLEEP: startSleep(); break;
         case CMD_ZOOMIES: startZoomies(true); break;
         case CMD_FREE_ROAM:
