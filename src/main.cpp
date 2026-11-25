@@ -188,6 +188,7 @@ struct App {
     bool blinking = false;
     float walkTargetX = 0.0f;
     int zoomiesLegs = 0;
+    bool manualSleep = false;
 
     // Speech bubble
     std::wstring bubbleText;
@@ -318,6 +319,7 @@ struct App {
     }
 
     void setState(PetState ns, float dur = 4.0f) {
+        if (ns != PetState::SLEEP) manualSleep = false;
         state = ns;
         stateTimer = 0.0f;
         stateDuration = dur;
@@ -455,8 +457,9 @@ struct App {
 
     void startSleep() {
         clearToy();
-        setState(PetState::SLEEP, 18.0f);
-        say(L"晚安喵...", 2.0f);
+        setState(PetState::SLEEP, 30.0f * 60.0f); // Manual sleep lasts 30 minutes unless dragged
+        manualSleep = true;
+        say(L"晚安喵~ (拖动可叫醒)", 2.4f);
     }
 
     void startZoomies() {
@@ -494,7 +497,8 @@ struct App {
         } else if (roll < 78) {
             setState(PetState::STRETCH, 4.0f);
         } else if (roll < 88) {
-            setState(PetState::SLEEP, randf(10.0f, 18.0f));
+            manualSleep = false;
+            setState(PetState::SLEEP, randf(8.0f, 14.0f));
         } else if (roll < 95) {
             setState(PetState::JUDGE, randf(4.0f, 6.0f));
             if (randi(0, 1) == 0) say(L"暗中观察...", 2.2f);
@@ -1366,6 +1370,7 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     g_app.petRubDecay = 0.65f;
                     if (g_app.petRubAccum > 140.0f &&
                         g_app.state != PetState::PETTED &&
+                        g_app.state != PetState::SLEEP &&
                         g_app.state != PetState::CHASE_LASER &&
                         g_app.state != PetState::CHASE_FISH &&
                         g_app.state != PetState::EAT_FISH &&
@@ -1397,11 +1402,13 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     g_app.setState(PetState::IDLE_SIT, 3.0f);
                 }
             } else {
-                // Single click -> pet Sixpie!
+                // Single click -> pet Sixpie (manual sleep only wakes on drag / 30 min / menu)
                 if (g_app.state == PetState::SLEEP) {
-                    g_app.setState(PetState::STRETCH, 3.5f);
-                    g_app.playSound(SOUND_CHIRP, 0.3f);
-                    g_app.say(L"唔...吵醒我啦", 1.8f);
+                    if (!g_app.manualSleep) {
+                        g_app.setState(PetState::STRETCH, 3.5f);
+                        g_app.playSound(SOUND_CHIRP, 0.3f);
+                        g_app.say(L"唔...吵醒我啦", 1.8f);
+                    }
                 } else if (g_app.state != PetState::CHASE_LASER) {
                     g_app.startPetting(true);
                 }
@@ -1411,7 +1418,9 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     }
 
     case WM_LBUTTONDBLCLK:
-        g_app.startMeow();
+        if (!(g_app.state == PetState::SLEEP && g_app.manualSleep)) {
+            g_app.startMeow();
+        }
         return 0;
 
     case WM_RBUTTONUP:
